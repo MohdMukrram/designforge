@@ -1,0 +1,19 @@
+{
+  "name": "designforge",
+  "private": true,
+  "version": "1.0.0",
+  "description": "DesignForge - The Complete Interactive System Design Practice Lab",
+  "scripts": {
+    "dev:check": "node scripts/dev-check.mjs",
+    "dev": "node scripts/dev-check.mjs && concurrently -k -n SERVER,CLIENT -c blue,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "test": "npm --prefix server run test && npm --prefix client run test",
+    "db:generate": "npm --prefix server run db:generate",
+    "db:push": "npm --prefix server run db:push",
+    "db:seed": "npm --prefix server run db:seed"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

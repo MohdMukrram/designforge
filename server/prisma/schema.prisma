@@ -1,0 +1,528 @@
+// DesignForge — PostgreSQL Prisma Schema
+// Covers all required models with indexes, relationships, and cascade rules.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRoleName {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum ProblemCategory {
+  LLD
+  HLD
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum DiagramType {
+  CLASS
+  OBJECT
+  SEQUENCE
+  ACTIVITY
+  STATE
+  ARCHITECTURE
+}
+
+enum SubmissionStatus {
+  PENDING
+  PASSED
+  FAILED
+  EVALUATED
+}
+
+model Role {
+  id          String       @id @default(cuid())
+  name        UserRoleName @unique
+  description String?
+  permissions Json         @default("[]")
+  users       User[]
+  createdAt   DateTime     @default(now())
+}
+
+model User {
+  id              String            @id @default(cuid())
+  email           String            @unique
+  username        String            @unique
+  passwordHash    String
+  roleId          String
+  role            Role              @relation(fields: [roleId], references: [id])
+  isActive        Boolean           @default(true)
+  profile         Profile?
+  designs         UserDesign[]
+  submissions     Submission[]
+  interviews      InterviewSession[]
+  interviewMistakes InterviewMistake[]
+  skillProfiles   StudentSkillProfile[]
+  recommendedPractices RecommendedPractice[]
+  interviewProgress InterviewProgress?
+  practiceHistory PracticeHistory[]
+  achievements    UserAchievement[]
+  xpTransactions  XPTransaction[]
+  bookmarks       Bookmark[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([email])
+  @@index([roleId])
+}
+
+model Profile {
+  id               String    @id @default(cuid())
+  userId           String    @unique
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName      String
+  avatarUrl        String?
+  bio              String?
+  title            String?   @default("Software Engineer")
+  totalXp          Int       @default(0)
+  level            Int       @default(1)
+  currentStreak    Int       @default(0)
+  longestStreak    Int       @default(0)
+  lastActiveAt     DateTime?
+  completedLessons Json      @default("[]")
+  weakConcepts     Json      @default("[]")
+  preferences      Json      @default("{\"theme\":\"dark\",\"editorLang\":\"typescript\"}")
+  updatedAt        DateTime  @updatedAt
+}
+
+model Topic {
+  id          String           @id @default(cuid())
+  slug        String           @unique
+  name        String
+  track       ProblemCategory
+  orderIndex  Int              @default(0)
+  description String
+  modules     LearningModule[]
+  createdAt   DateTime         @default(now())
+
+  @@index([track, orderIndex])
+}
+
+model LearningModule {
+  id            String   @id @default(cuid())
+  topicId       String
+  topic         Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  slug          String   @unique
+  title         String
+  track         ProblemCategory
+  difficulty    Difficulty @default(EASY)
+  estimatedMins Int      @default(20)
+  orderIndex    Int      @default(0)
+  summary       String
+  miniProject   Json?
+  lessons       Lesson[]
+  createdAt     DateTime @default(now())
+
+  @@index([topicId, orderIndex])
+}
+
+model Lesson {
+  id            String         @id @default(cuid())
+  moduleId      String
+  module        LearningModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  slug          String         @unique
+  title         String
+  orderIndex    Int            @default(0)
+  contentMd     String
+  visualExample Json?
+  exercise      Json?
+  quiz          Json?
+  xpReward      Int            @default(50)
+  createdAt     DateTime       @default(now())
+
+  @@index([moduleId, orderIndex])
+}
+
+model DesignPattern {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  category        String
+  summary         String
+  problemSolved   String
+  realWorldEx     String
+  umlMermaid      String
+  umlDiagram      Json?
+  codeSamples     Json
+  whenToUse       Json
+  whenNotToUse    Json
+  practiceExercise Json
+  difficulty      Difficulty @default(MEDIUM)
+  createdAt       DateTime @default(now())
+}
+
+model ArchitectureComponent {
+  id           String   @id @default(cuid())
+  type         String   @unique
+  category     String
+  label        String
+  icon         String
+  description  String
+  defaultProps Json     @default("{}")
+  color        String   @default("#3B82F6")
+  createdAt    DateTime @default(now())
+
+  @@index([category])
+}
+
+model Problem {
+  id                 String            @id @default(cuid())
+  slug               String            @unique
+  title              String
+  category           ProblemCategory
+  difficulty         Difficulty        @default(MEDIUM)
+  tags               Json              @default("[]")
+  estimatedMins      Int               @default(45)
+  xpReward           Int               @default(150)
+  isDailyChallenge   Boolean           @default(false)
+  statement          String
+  clarificationQs    Json              @default("[]")
+  functionalReqs     Json              @default("[]")
+  nonFunctionalReqs  Json              @default("[]")
+  constraints        Json              @default("[]")
+  entities           Json              @default("[]")
+  relationships      Json              @default("[]")
+  capacityEstimation Json?
+  apiDesign          Json?
+  dbSchema           Json?
+  starterDiagram     Json?
+  starterCode        Json?
+  testCases          Json?
+  referenceSolution  Json?
+  bottlenecks        Json              @default("[]")
+  scalingStrategy    Json              @default("[]")
+  failureScenarios   Json              @default("[]")
+  tradeoffs          Json              @default("[]")
+  evaluationRubric   Json
+  designs            UserDesign[]
+  submissions        Submission[]
+  interviews         InterviewSession[]
+  practiceHistory    PracticeHistory[]
+  bookmarks          Bookmark[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@index([category, difficulty])
+  @@index([isDailyChallenge])
+}
+
+model UserDesign {
+  id           String          @id @default(cuid())
+  userId       String
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId    String?
+  problem      Problem?        @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  title        String
+  description  String?
+  diagramType  DiagramType     @default(ARCHITECTURE)
+  shareToken   String?         @unique
+  isPublic     Boolean         @default(false)
+  viewport     Json            @default("{\"x\":0,\"y\":0,\"zoom\":1}")
+  codeSnippets Json            @default("{}")
+  notes        String?
+  nodes        DesignNode[]
+  edges        DesignEdge[]
+  versions     DesignVersion[]
+  submissions  Submission[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([userId, updatedAt])
+  @@index([problemId])
+  @@index([shareToken])
+}
+
+model DesignVersion {
+  id        String     @id @default(cuid())
+  designId  String
+  design    UserDesign @relation(fields: [designId], references: [id], onDelete: Cascade)
+  version   Int
+  label     String?
+  snapshot  Json
+  createdAt DateTime   @default(now())
+
+  @@unique([designId, version])
+  @@index([designId])
+}
+
+model DesignNode {
+  id        String     @id @default(cuid())
+  designId  String
+  design    UserDesign @relation(fields: [designId], references: [id], onDelete: Cascade)
+  nodeKey   String
+  type      String
+  label     String
+  posX      Float
+  posY      Float
+  width     Float?
+  height    Float?
+  data      Json       @default("{}")
+
+  @@index([designId])
+}
+
+model DesignEdge {
+  id        String     @id @default(cuid())
+  designId  String
+  design    UserDesign @relation(fields: [designId], references: [id], onDelete: Cascade)
+  edgeKey   String
+  source    String
+  target    String
+  protocol  String?
+  relation  String?
+  label     String?
+  data      Json       @default("{}")
+
+  @@index([designId])
+}
+
+model Submission {
+  id          String            @id @default(cuid())
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId   String
+  problem     Problem           @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  designId    String?
+  design      UserDesign?       @relation(fields: [designId], references: [id], onDelete: SetNull)
+  language    String?
+  code        String?
+  diagramData Json?
+  rationale   String?
+  testResults Json?
+  status      SubmissionStatus  @default(EVALUATED)
+  evaluation  EvaluationResult?
+  createdAt   DateTime          @default(now())
+
+  @@index([userId, problemId])
+  @@index([createdAt])
+}
+
+model EvaluationResult {
+  id                  String     @id @default(cuid())
+  submissionId        String     @unique
+  submission          Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  score               Int
+  interviewReadiness  Int
+  breakdown           Json
+  strengths           Json
+  weaknesses          Json
+  missingComponents   Json
+  architecturalRisks  Json
+  suggestedImprovements Json
+  warnings            Json       @default("[]")
+  createdAt           DateTime   @default(now())
+}
+
+model InterviewSession {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId       String
+  problem         Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  interviewType   String   @default("HLD") // LLD | HLD | MIXED
+  difficulty      String   @default("INTERMEDIATE") // BEGINNER | INTERMEDIATE | ADVANCED
+  experienceLevel String   @default("STUDENT") // BEGINNER | STUDENT | EXPERIENCED
+  plannedMins     Int      @default(30)
+  stageIndex      Int      @default(0)
+  stageName       String
+  status          String   @default("ACTIVE")
+  provider        String   @default("rule-based")
+  durationSecs    Int      @default(0)
+  tokensUsed      Int      @default(0)
+  messages        Json     @default("[]")
+  attachedNodes   Json?
+  attachedEdges   Json?
+  finalReport     Json?
+  score           Int?
+  roomMessages    InterviewMessage[]
+  evaluation      InterviewEvaluation?
+  mistakes        InterviewMistake[]
+  practices       RecommendedPractice[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+}
+
+model InterviewMessage {
+  id           String           @id @default(cuid())
+  sessionId    String
+  session      InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role         String           // interviewer | candidate | system
+  stageIndex   Int
+  stageName    String
+  content      String
+  feedbackHint String?
+  inputMode    String           @default("text") // text | voice
+  mistakesJson Json?
+  createdAt    DateTime         @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model InterviewEvaluation {
+  id                      String           @id @default(cuid())
+  sessionId               String           @unique
+  session                 InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  overallScore            Int
+  requirementScore        Int
+  technicalScore          Int
+  architectureScore       Int
+  problemSolvingScore     Int
+  communicationScore      Int
+  designDecisionScore     Int
+  scalabilityScore        Int
+  strengths               Json             @default("[]")
+  weaknesses              Json             @default("[]")
+  incorrectAssumptions    Json             @default("[]")
+  conceptsToImprove       Json             @default("[]")
+  summary                 String
+  disclaimer              String
+  createdAt               DateTime         @default(now())
+}
+
+model InterviewMistake {
+  id                    String           @id @default(cuid())
+  sessionId             String
+  session               InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId                String
+  user                  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category              String           // FACTUAL_ERROR | ALTERNATIVE_VALID | INCOMPLETE_EXPLANATION | TRADEOFF_NEEDED
+  severity              String           @default("medium") // low | medium | high
+  topic                 String
+  stageName             String
+  userSaid              String
+  whyIncorrect          String
+  correctConcept        String
+  simpleExplanation     String
+  recommendedExercise   String
+  labType               String           @default("HLD") // LLD | HLD | ROADMAP
+  targetProblemSlug     String?
+  createdAt             DateTime         @default(now())
+
+  @@index([userId, topic])
+  @@index([sessionId])
+}
+
+model StudentSkillProfile {
+  id                     String    @id @default(cuid())
+  userId                 String
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic                  String
+  category               String    @default("HLD") // LLD | HLD
+  masteryScore           Int       @default(50) // 0..100
+  mistakeCount           Int       @default(0)
+  practiceCompletedCount Int       @default(0)
+  trend                  String    @default("steady") // improving | steady | needs_focus
+  lastAssessedAt         DateTime  @default(now())
+
+  @@unique([userId, topic])
+  @@index([userId])
+}
+
+model RecommendedPractice {
+  id               String           @id @default(cuid())
+  userId           String
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId        String
+  session          InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  topic            String
+  title            String
+  description      String
+  labType          String           // LLD | HLD | ROADMAP | SIMULATOR
+  targetRoute      String
+  targetProblemSlug String?
+  status           String           @default("PENDING") // PENDING | COMPLETED
+  completedAt      DateTime?
+  createdAt        DateTime         @default(now())
+
+  @@index([userId, status])
+  @@index([sessionId])
+}
+
+model InterviewProgress {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  totalInterviews   Int      @default(0)
+  avgScore          Int      @default(0)
+  bestScore         Int      @default(0)
+  lastScore         Int?
+  totalTokensUsed   Int      @default(0)
+  practicesCompleted Int     @default(0)
+  updatedAt         DateTime @updatedAt
+}
+
+model PracticeHistory {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId   String?
+  problem     Problem? @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  activityType String
+  title       String
+  score       Int?
+  xpEarned    Int      @default(0)
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model Achievement {
+  id          String            @id @default(cuid())
+  slug        String            @unique
+  title       String
+  description String
+  icon        String
+  xpBonus     Int               @default(100)
+  criteria    Json
+  users       UserAchievement[]
+}
+
+model UserAchievement {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievementId String
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+  unlockedAt    DateTime    @default(now())
+
+  @@unique([userId, achievementId])
+}
+
+model XPTransaction {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount    Int
+  reason    String
+  source    String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId String
+  problem   Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, problemId])
+}
