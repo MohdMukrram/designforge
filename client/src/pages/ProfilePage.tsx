@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import { DynamicIcon } from '../components/IconMap';
+import { ActivityHeatmap, StreakSummary } from '../components/ActivityHeatmap';
 
 interface ActivityData {
   summary: {
@@ -24,9 +25,14 @@ interface ActivityData {
     avgScore: number;
     achievementsUnlocked: number;
     achievementsTotal: number;
-    rank: number;
+    currentStreak?: number;
+    longestStreak?: number;
+    totalActiveDays?: number;
+    activeToday?: boolean;
+    rank: number | null;
     totalUsers: number;
   };
+  streak?: StreakSummary;
   recentHistory: any[];
   recentDesigns: any[];
   recentSubmissions: any[];
@@ -150,7 +156,7 @@ export function ProfilePage() {
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${user.role === 'ADMIN' ? 'bg-violet-500/20 text-violet-300 border border-violet-500/30' : 'bg-blue-500/15 text-blue-300'}`}>
                   {user.role}
                 </span>
-                {summary && (
+                {summary && summary.rank !== null && (
                   <button
                     onClick={() => navigate('/leaderboard')}
                     className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300 flex items-center gap-1 cursor-pointer"
@@ -236,6 +242,8 @@ export function ProfilePage() {
       {/* TAB 1: ALL ACTIVITY */}
       {tab === 'activity' && (
         <div className="space-y-4">
+          {activity?.streak && <ActivityHeatmap streak={activity.streak} />}
+
           {(activity?.weakConcepts || []).length > 0 && (
             <div className="rounded-2xl border border-amber-500/25 bg-amber-500/5 p-4 flex flex-wrap items-center gap-2 text-xs">
               <span className="text-amber-300 font-bold flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" /> Focus Areas:</span>

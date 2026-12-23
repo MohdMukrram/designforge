@@ -13,10 +13,16 @@ import { CodeLanguage, DiagramEdge, DiagramNode, DiagramType, ProblemRecord } fr
 
 const router = Router();
 
-// Helper to compute real ranked leaderboard rows with strict tie-breaking
+// Helper to compute real ranked leaderboard rows with strict tie-breaking.
+// System-seeded accounts (e.g. `user-admin`) are excluded so ONLY real registered users appear.
 function buildLeaderboardRows(scope: 'all' | 'learners' = 'all', sortBy: 'xp' | 'solved' | 'streak' | 'designs' = 'xp') {
-  const activeUsers = store.data.users.filter((u) => u.isActive && (scope === 'all' || u.role !== 'ADMIN'));
-  const enriched = activeUsers.map((u) => {
+  const realUsers = store.data.users.filter(
+    (u) => u.isActive && u.id !== 'user-admin' && (scope === 'all' || u.role !== 'ADMIN')
+  );
+  const enriched = realUsers.map((u) => {
+    const streak = store.computeStreak(u.id);
+    u.currentStreak = streak.currentStreak;
+    u.longestStreak = streak.longestStreak;
     const savedDesigns = store.data.designs.filter((d) => d.userId === u.id).length;
     const classicDone = store.data.interviews.filter((i) => i.userId === u.id && i.status === 'COMPLETED').length;
     const roomDone = store.data.interviewRoomSessions.filter((i) => i.userId === u.id && i.status === 'COMPLETED').length;
@@ -30,8 +36,10 @@ function buildLeaderboardRows(scope: 'all' | 'learners' = 'all', sortBy: 'xp' | 
       role: u.role,
       totalXp: u.totalXp,
       level: u.level,
-      currentStreak: u.currentStreak,
-      longestStreak: u.longestStreak,
+      currentStreak: streak.currentStreak,
+      longestStreak: streak.longestStreak,
+      totalActiveDays: streak.totalActiveDays,
+      activeToday: streak.activeToday,
       completedProblems: u.completedProblems.length,
       completedCount: u.completedProblems.length,
       completedLessons: u.completedLessons.length,
@@ -166,6 +174,9 @@ router.get('/dashboard', optionalAuth, (req: AuthRequest, res) => {
   const avgIntScore = allIntScores.length ? Math.round(allIntScores.reduce((a, b) => a + b, 0) / allIntScores.length) : 0;
   const avgLld = lldEvals.length ? Math.round(lldEvals.reduce((a, b) => a + (b.score || 0), 0) / lldEvals.length) : 0;
   const avgHld = hldEvals.length ? Math.round(hldEvals.reduce((a, b) => a + (b.score || 0), 0) / hldEvals.length) : 0;
+  const streak = store.computeStreak(uid);
+  user.currentStreak = streak.currentStreak;
+  user.longestStreak = streak.longestStreak;
 
   res.json({
     isAuthenticated: true,
@@ -181,12 +192,16 @@ router.get('/dashboard', optionalAuth, (req: AuthRequest, res) => {
       avgScore,
       totalXp: user.totalXp,
       level: user.level,
-      currentStreak: user.currentStreak,
+      currentStreak: streak.currentStreak,
+      longestStreak: streak.longestStreak,
+      totalActiveDays: streak.totalActiveDays,
+      activeToday: streak.activeToday,
       savedDesignsCount: store.data.designs.filter((d) => d.userId === uid).length,
       interviewsCompleted: interviewsDone,
       achievementsUnlocked: unlockedIds.size,
       achievementsTotal: store.data.achievements.length,
     },
+    streak,
     weakConcepts: user.weakConcepts || [],
     recentHistory: userHistory.slice(0, 8),
     recentDesigns,
@@ -198,7 +213,7 @@ router.get('/dashboard', optionalAuth, (req: AuthRequest, res) => {
       { skill: 'Design Patterns', score: Math.min(100, Math.round(((user.completedPatterns || []).length / Math.max(1, store.data.patterns.length)) * 100)) },
       { skill: 'HLD Scaling', score: Math.min(100, avgHld) },
       { skill: 'Simulation', score: Math.min(100, sims * 25) },
-      { skill: 'Consistency', score: Math.min(100, user.currentStreak * 15) },
+      { skill: 'Consistency', score: Math.min(100, streak.currentStreak * 15) },
       { skill: 'Interviews', score: Math.min(100, avgIntScore) },
     ],
   });
@@ -914,7 +929,10 @@ router.get('/profile/activity', requireAuth, (req: AuthRequest, res) => {
     : 0;
 
   const ranked = buildLeaderboardRows('all', 'xp');
-  const myRank = ranked.find((r) => r.id === uid)?.rank || ranked.length;
+  const myRank = ranked.find((r) => r.id === uid)?.rank || null;
+  const streak = store.computeStreak(uid);
+  user.currentStreak = streak.currentStreak;
+  user.longestStreak = streak.longestStreak;
 
   res.json({
     summary: {
@@ -931,9 +949,14 @@ router.get('/profile/activity', requireAuth, (req: AuthRequest, res) => {
       avgScore,
       achievementsUnlocked: unlockedMap.size,
       achievementsTotal: store.data.achievements.length,
+      currentStreak: streak.currentStreak,
+      longestStreak: streak.longestStreak,
+      totalActiveDays: streak.totalActiveDays,
+      activeToday: streak.activeToday,
       rank: myRank,
       totalUsers: ranked.length,
     },
+    streak,
     recentHistory: userHistory.slice(0, 50),
     recentDesigns: userDesigns,
     recentSubmissions: userSubmissions,

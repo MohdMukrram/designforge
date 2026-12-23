@@ -8,6 +8,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGri
 import { motion } from 'framer-motion';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { ActivityHeatmap } from '../components/ActivityHeatmap';
 
 export function DashboardPage() {
   const { user, openAuthModal } = useAuth();
@@ -139,6 +140,8 @@ export function DashboardPage() {
       </div>
 
       {/* Main Analytics & Daily Challenges */}
+      {data?.streak && <ActivityHeatmap streak={data.streak} compact />}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Weekly XP Activity */}
         <div className="lg:col-span-2 rounded-2xl border border-[#1E2942] bg-[#0D1322] p-5">

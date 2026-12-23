@@ -5,6 +5,7 @@ import { store } from '../services/store.js';
 import { validateArchitecture } from '../services/architectureValidator.js';
 import { runSimulation } from '../services/simulator.js';
 import { verifyCodeSubmission } from '../services/codeRunner.js';
+import { computeUserStreakFromTimestamps } from '../services/streak.js';
 
 let app: ReturnType<typeof createApp>;
 let userToken = '';
@@ -82,8 +83,18 @@ describe('DesignForge Core API & Engines', () => {
       displayName: 'Alice Tester',
     });
     expect(s1.status).toBe(201);
+    expect(s1.body.user.currentStreak).toBe(0);
+    expect(s1.body.user.longestStreak).toBe(0);
+    expect(s1.body.user.totalActiveDays).toBe(0);
+    expect(s1.body.user.activeToday).toBe(false);
     userToken = s1.body.token;
     userId = s1.body.user.id;
+
+    // Logging in alone must NOT start a fake streak
+    const reLogin = await request(app).post('/api/auth/login').send({ email: user1Email, password: 'StrongPassword@1' });
+    expect(reLogin.status).toBe(200);
+    expect(reLogin.body.user.currentStreak).toBe(0);
+    expect(reLogin.body.user.totalActiveDays).toBe(0);
 
     const s2 = await request(app).post('/api/auth/signup').send({
       email: user2Email,
@@ -243,10 +254,16 @@ describe('DesignForge Core API & Engines', () => {
     expect(lb.status).toBe(200);
     const aliceRow = lb.body.leaderboard.find((r: any) => r.id === userId);
     const bobRow = lb.body.leaderboard.find((r: any) => r.id === user2Id);
+    const sysAdminRow = lb.body.leaderboard.find((r: any) => r.id === 'user-admin');
+    expect(sysAdminRow).toBeUndefined(); // system-seeded admin excluded from public leaderboard
     expect(aliceRow).toBeDefined();
-    expect(bobRow).toBeDefined();
+    expect(bobRow).toBeDefined(); // even 0-XP real users MUST appear on leaderboard
     expect(aliceRow.savedDesigns).toBe(1);
     expect(aliceRow.completedPatterns).toBe(14);
+    expect(aliceRow.currentStreak).toBe(1);
+    expect(aliceRow.totalActiveDays).toBe(1);
+    expect(bobRow.currentStreak).toBe(0);
+    expect(bobRow.totalActiveDays).toBe(0);
     expect(aliceRow.totalXp).toBeGreaterThan(bobRow.totalXp);
     expect(lb.body.me.id).toBe(userId);
 
@@ -262,6 +279,47 @@ describe('DesignForge Core API & Engines', () => {
     // Delete cleanly
     const del = await request(app).delete(`/api/designs/${designId}`).set('Authorization', `Bearer ${userToken}`);
     expect(del.status).toBe(200);
+  });
+
+  it('computes LeetCode-style calendar streaks strictly from real active days', () => {
+    const now = new Date('2026-12-23T12:00:00.000Z');
+
+    // Empty activity -> 0 streak
+    const empty = computeUserStreakFromTimestamps([], now);
+    expect(empty.currentStreak).toBe(0);
+    expect(empty.longestStreak).toBe(0);
+    expect(empty.totalActiveDays).toBe(0);
+    expect(empty.activeToday).toBe(false);
+    expect(empty.activeDays.length).toBe(84);
+
+    // Multiple actions on same day count as 1 day
+    const sameDay = computeUserStreakFromTimestamps(
+      ['2026-12-23T01:00:00Z', '2026-12-23T05:00:00Z', '2026-12-23T11:30:00Z'],
+      now
+    );
+    expect(sameDay.currentStreak).toBe(1);
+    expect(sameDay.longestStreak).toBe(1);
+    expect(sameDay.totalActiveDays).toBe(1);
+    expect(sameDay.activeToday).toBe(true);
+
+    // Grace period: active yesterday + day before, not today yet
+    const grace = computeUserStreakFromTimestamps(
+      ['2026-12-21T20:00:00Z', '2026-12-22T02:00:00Z'],
+      now
+    );
+    expect(grace.currentStreak).toBe(2);
+    expect(grace.longestStreak).toBe(2);
+    expect(grace.activeToday).toBe(false);
+
+    // Broken streak: missed yesterday and today -> currentStreak drops immediately to 0!
+    const broken = computeUserStreakFromTimestamps(
+      ['2026-12-18T10:00:00Z', '2026-12-19T10:00:00Z', '2026-12-20T10:00:00Z', '2026-12-21T10:00:00Z'],
+      now
+    );
+    expect(broken.currentStreak).toBe(0);
+    expect(broken.longestStreak).toBe(4);
+    expect(broken.totalActiveDays).toBe(4);
+    expect(broken.activeToday).toBe(false);
   });
 
   it('validates HLD architecture paths, orphans, missing LB & DB', () => {

@@ -46,6 +46,8 @@ export interface UserProfile {
   level: number;
   currentStreak: number;
   longestStreak: number;
+  totalActiveDays?: number;
+  activeToday?: boolean;
   completedLessons: string[];
   completedProblems: string[];
   completedPatterns?: string[];

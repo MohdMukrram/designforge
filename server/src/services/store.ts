@@ -28,6 +28,7 @@ import { DESIGN_PATTERNS } from '../data/patterns.js';
 import { ROADMAP_TOPICS } from '../data/roadmaps.js';
 import { ARCHITECTURE_COMPONENTS } from '../data/components.js';
 import { ACHIEVEMENTS } from '../data/achievements.js';
+import { collectUserActivityTimestamps, computeUserStreakFromTimestamps, UserStreakSummary } from './streak.js';
 
 export interface DatabaseSnapshot {
   users: UserRecord[];
@@ -317,22 +318,6 @@ class DesignForgeStore {
     const now = new Date().toISOString();
     user.totalXp += amount;
     user.level = Math.max(1, Math.floor(user.totalXp / 500) + 1);
-    // Update streak
-    if (user.lastActiveAt) {
-      const diffHours = (Date.now() - new Date(user.lastActiveAt).getTime()) / 3600_000;
-      if (diffHours >= 20 && diffHours <= 48) {
-        user.currentStreak += 1;
-        user.longestStreak = Math.max(user.longestStreak, user.currentStreak);
-      } else if (diffHours > 48) {
-        user.currentStreak = 1;
-      } else if (user.currentStreak === 0) {
-        user.currentStreak = 1;
-        user.longestStreak = Math.max(user.longestStreak, 1);
-      }
-    } else {
-      user.currentStreak = 1;
-      user.longestStreak = Math.max(user.longestStreak, 1);
-    }
     user.lastActiveAt = now;
     user.updatedAt = now;
 
@@ -355,9 +340,19 @@ class DesignForgeStore {
       });
     }
 
+    // Recompute true LeetCode-style calendar-day streak from real qualifying activities
+    const streak = this.computeStreak(userId);
+    user.currentStreak = streak.currentStreak;
+    user.longestStreak = streak.longestStreak;
+
     this.checkAchievements(user);
     this.persist();
     return user;
+  }
+
+  public computeStreak(userId: string, nowDate: Date = new Date()): UserStreakSummary {
+    const timestamps = collectUserActivityTimestamps(this.state, userId);
+    return computeUserStreakFromTimestamps(timestamps, nowDate, 84);
   }
 
   public checkAchievements(user: UserRecord): string[] {
@@ -413,8 +408,16 @@ class DesignForgeStore {
 
   public publicUser(u: UserRecord) {
     const { passwordHash: _, ...rest } = u;
+    const streak = this.computeStreak(u.id);
+    // Keep in-memory fields synced with real calendar-day streak
+    u.currentStreak = streak.currentStreak;
+    u.longestStreak = streak.longestStreak;
     return {
       ...rest,
+      currentStreak: streak.currentStreak,
+      longestStreak: streak.longestStreak,
+      totalActiveDays: streak.totalActiveDays,
+      activeToday: streak.activeToday,
       completedPatterns: rest.completedPatterns || [],
     };
   }

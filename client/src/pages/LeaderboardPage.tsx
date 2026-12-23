@@ -14,6 +14,8 @@ interface LeaderboardRow {
   level: number;
   currentStreak: number;
   longestStreak: number;
+  totalActiveDays?: number;
+  activeToday?: boolean;
   completedProblems: number;
   completedLessons: number;
   completedPatterns: number;
@@ -79,7 +81,7 @@ export function LeaderboardPage() {
             <Trophy className="w-6 h-6 text-amber-400" /> Global Leaderboard
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Live rankings of all real registered engineers — updated immediately as you solve problems, save designs, and complete interviews.
+            Live rankings of every real registered user — updated immediately from real activity &amp; LeetCode-style calendar streaks.
           </p>
         </div>
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0D1322] border border-[#1E2942] text-xs text-slate-300">
@@ -225,18 +227,19 @@ export function LeaderboardPage() {
                 <th className="px-4 py-3">Interviews</th>
                 <th className="px-4 py-3">Avg Score</th>
                 <th className="px-4 py-3">Streak</th>
-                <th className="px-4 py-3">Active</th>
+                <th className="px-4 py-3">Active Days</th>
+                <th className="px-4 py-3">Last Seen</th>
                 <th className="px-4 py-3 text-right">Total XP</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1E2942]">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-10 text-center text-slate-400">Loading live rankings...</td>
+                  <td colSpan={12} className="px-4 py-10 text-center text-slate-400">Loading live rankings...</td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-10 text-center text-slate-400">No engineers match your filter yet.</td>
+                  <td colSpan={12} className="px-4 py-10 text-center text-slate-400">No engineers match your filter yet.</td>
                 </tr>
               ) : (
                 rows.map((r) => {
@@ -272,8 +275,12 @@ export function LeaderboardPage() {
                       </td>
                       <td className="px-4 py-3 font-mono text-slate-200">{r.avgScore > 0 ? `${r.avgScore}/100` : '—'}</td>
                       <td className="px-4 py-3">
-                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold"><Flame className="w-3.5 h-3.5" /> {r.currentStreak}d</span>
+                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold" title={`Max streak: ${r.longestStreak}d`}>
+                          <Flame className="w-3.5 h-3.5" /> {r.currentStreak}d
+                          {r.activeToday && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Active today (UTC)" />}
+                        </span>
                       </td>
+                      <td className="px-4 py-3 font-mono text-emerald-300">{r.totalActiveDays ?? 0}</td>
                       <td className="px-4 py-3 text-[10.5px] text-slate-500 whitespace-nowrap">{relativeTime(r.lastActiveAt)}</td>
                       <td className="px-4 py-3 text-right font-mono font-bold text-blue-300">{r.totalXp.toLocaleString()}</td>
                     </tr>
