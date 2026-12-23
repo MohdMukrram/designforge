@@ -48,6 +48,7 @@ export interface UserProfile {
   longestStreak: number;
   completedLessons: string[];
   completedProblems: string[];
+  completedPatterns?: string[];
   weakConcepts: string[];
   preferences: { theme: 'dark' | 'light'; editorLang: CodeLanguage };
 }

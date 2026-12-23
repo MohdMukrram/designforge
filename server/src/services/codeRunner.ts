@@ -168,25 +168,35 @@ export async function verifyCodeSubmission(
     },
   ];
 
-  const lower = trimmed.toLowerCase();
   const cases = testCases.map((tc) => {
-    const missingSymbols = (tc.expectedSymbols || []).filter((sym) => !lower.includes(sym.toLowerCase()));
+    // Strictly inspect stripped code (`cleaned`) so comments or strings cannot spoof passing tests
+    const missingSymbols = (tc.expectedSymbols || []).filter((sym) => {
+      const escaped = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return !new RegExp(`\\b\\w*${escaped}\\w*\\b`, 'i').test(cleaned);
+    });
     const failedPatterns = (tc.expectedPatterns || []).filter((pat) => {
       try {
-        return !new RegExp(pat, 'i').test(trimmed);
+        return !new RegExp(pat, 'i').test(cleaned);
       } catch {
         return false;
       }
     });
-    const ok = missingSymbols.length === 0 && failedPatterns.length === 0 && !diagnostics.some((d) => d.startsWith('Syntax diagnostic'));
+    const hasFatal =
+      diagnostics.some((d) => d.startsWith('Syntax diagnostic')) ||
+      diagnostics.some((d) => d.startsWith('No class/interface')) ||
+      diagnostics.some((d) => d.startsWith('No method definitions')) ||
+      diagnostics.some((d) => d.startsWith('Security advisory'));
+    const ok = !hasFatal && missingSymbols.length === 0 && failedPatterns.length === 0;
     return {
       id: tc.id,
       name: tc.name,
       passed: ok,
       message: ok
         ? 'Verified cleanly against design contract.'
+        : hasFatal
+        ? 'Fix syntax, missing class/method declarations, or security warnings first.'
         : missingSymbols.length > 0
-        ? `Missing expected symbol(s): ${missingSymbols.join(', ')}`
+        ? `Missing expected symbol(s) in code: ${missingSymbols.join(', ')}`
         : `Structural expectation not met (${failedPatterns.length} pattern check(s)).`,
       expected: tc.expectedOutput,
       actual: ok ? 'Contract satisfied' : 'Needs revision',

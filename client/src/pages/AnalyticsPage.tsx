@@ -20,7 +20,7 @@ export function AnalyticsPage() {
         <Lock className="w-10 h-10 text-violet-400 mx-auto" />
         <h1 className="text-xl font-bold text-white">Sign in to view Performance Analytics</h1>
         <p className="text-sm text-slate-400">Track score trends, unlocked achievements, XP transactions, and weak concepts.</p>
-        <button onClick={openAuthModal} className="px-5 py-2.5 rounded-xl bg-blue-600 text-sm font-semibold text-white cursor-pointer">Sign In / Try Demo</button>
+        <button onClick={openAuthModal} className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-semibold text-white cursor-pointer">Sign In / Create Account</button>
       </div>
     );
   }

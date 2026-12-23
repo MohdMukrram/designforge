@@ -109,7 +109,7 @@ function DiagramStudioInner(props: DiagramStudioProps) {
       }
     }
   }, [forceRightTab?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [toast, setToast] = useState<string>('');
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
   const [showMermaid, setShowMermaid] = useState(false);
@@ -119,9 +119,9 @@ function DiagramStudioInner(props: DiagramStudioProps) {
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const socketRef = useRef<Socket | null>(null);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 2600);
+  const showToast = (msg: string, tone: 'ok' | 'err' = 'ok') => {
+    setToast({ text: msg, tone });
+    setTimeout(() => setToast(null), 3200);
   };
 
   // Optional live collaboration via Socket.IO
@@ -307,10 +307,10 @@ function DiagramStudioInner(props: DiagramStudioProps) {
     try {
       const vp = getViewport();
       const res = await onSave({ nodes, edges, viewport: vp, isPublic });
-      if (res) showToast(`Saved v${res.versions?.length || 1} to database`);
+      if (res) showToast(`Saved v${res.versions?.length || 1} to your account`, 'ok');
       return res;
     } catch (err: any) {
-      showToast(err.message || 'Save failed');
+      showToast(err.message || 'Save failed — please sign in and retry', 'err');
       return null;
     } finally {
       setSaving(false);
@@ -324,12 +324,12 @@ function DiagramStudioInner(props: DiagramStudioProps) {
       token = saved?.shareToken;
     }
     if (!token) {
-      showToast('Sign in & save first to generate a share link');
+      showToast('Sign in & save first to generate a share link', 'err');
       return;
     }
     const url = `${window.location.origin}/share/${token}`;
     await navigator.clipboard?.writeText(url).catch(() => {});
-    showToast('Public share link copied to clipboard!');
+    showToast('Public share link copied to clipboard!', 'ok');
   };
 
   return (
@@ -522,8 +522,11 @@ function DiagramStudioInner(props: DiagramStudioProps) {
             </ReactFlow>
 
             {toast && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-full bg-emerald-600/95 text-white text-xs font-medium shadow-xl flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5" /> {toast}
+              <div className={`absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full text-white text-xs font-medium shadow-xl flex items-center gap-1.5 ${
+                toast.tone === 'err' ? 'bg-rose-600/95' : 'bg-emerald-600/95'
+              }`}>
+                {toast.tone === 'err' ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+                {toast.text}
               </div>
             )}
 

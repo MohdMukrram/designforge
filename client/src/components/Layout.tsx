@@ -178,7 +178,7 @@ export function Layout() {
             className="w-full py-2 px-2.5 rounded-lg bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             <LogIn className="w-3.5 h-3.5" />
-            {!collapsed && <span>Sign In / Demo</span>}
+            {!collapsed && <span>Sign In</span>}
           </button>
         )}
       </div>

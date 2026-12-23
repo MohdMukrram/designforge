@@ -633,7 +633,7 @@ export function AiInterviewRoomPage() {
             onClick={openAuthModal}
             className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-500 hover:to-blue-500 text-sm font-bold text-white cursor-pointer"
           >
-            Sign In / Try Demo Account to Start
+            Sign In to Start Your Mock Interview
           </button>
         </div>
       </div>

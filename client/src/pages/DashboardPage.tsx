@@ -77,7 +77,7 @@ export function DashboardPage() {
                   onClick={openAuthModal}
                   className="px-4 py-2 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 text-xs font-semibold text-violet-200 cursor-pointer"
                 >
-                  Sign In / Try Demo Account
+                  Get Started — Free Account
                 </button>
               )}
             </div>

@@ -80,6 +80,7 @@ router.post('/signup', authLimiter, async (req, res) => {
     lastActiveAt: now,
     completedLessons: [],
     completedProblems: [],
+    completedPatterns: [],
     weakConcepts: [],
     preferences: { theme: 'dark' as const, editorLang: 'typescript' as const },
     createdAt: now,

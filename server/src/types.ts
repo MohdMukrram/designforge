@@ -77,6 +77,7 @@ export interface UserRecord {
   lastActiveAt?: string;
   completedLessons: string[];
   completedProblems: string[];
+  completedPatterns?: string[];
   weakConcepts: string[];
   preferences: { theme: 'dark' | 'light'; editorLang: CodeLanguage };
   createdAt: string;

@@ -71,19 +71,6 @@ export function AuthModal() {
     }
   };
 
-  const fillDemo = (role: 'user' | 'admin') => {
-    setMode('login');
-    setError('');
-    setConfirmPassword('');
-    if (role === 'user') {
-      setEmail('demo@designforge.dev');
-      setPassword('DesignForge@123');
-    } else {
-      setEmail('admin@designforge.dev');
-      setPassword('AdminForge@123');
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" onClick={closeAuthModal}>
       <div
@@ -129,11 +116,11 @@ export function AuthModal() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">Display Name</label>
-                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alex Chen" className="w-full rounded-lg bg-[#070B14] border border-[#1E2942] px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none" />
+                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your full name" className="w-full rounded-lg bg-[#070B14] border border-[#1E2942] px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none" />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">Username *</label>
-                <input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="alex_arch" className="w-full rounded-lg bg-[#070B14] border border-[#1E2942] px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none" />
+                <input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="your_handle" className="w-full rounded-lg bg-[#070B14] border border-[#1E2942] px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none" />
               </div>
             </div>
           )}
@@ -202,19 +189,9 @@ export function AuthModal() {
           </button>
         </form>
 
-        <div className="mt-4 pt-3.5 border-t border-[#1E2942] space-y-2.5">
-          <p className="text-[11px] text-slate-400 flex items-center justify-between">
-            <span className="flex items-center gap-1.5"><Shield className="w-3.5 h-3.5 text-violet-400" /> Demo quick fill</span>
-            <Link to="/admin/login" onClick={closeAuthModal} className="text-violet-300 hover:underline font-medium">Admin Portal →</Link>
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => fillDemo('user')} className="text-xs py-1.5 px-2.5 rounded-lg border border-[#1E2942] bg-[#131C31] hover:border-blue-500/50 text-slate-200 transition cursor-pointer">
-              Fill Learner Demo
-            </button>
-            <button type="button" onClick={() => fillDemo('admin')} className="text-xs py-1.5 px-2.5 rounded-lg border border-violet-500/30 bg-violet-500/10 hover:border-violet-400 text-violet-200 transition cursor-pointer">
-              Fill Admin Demo
-            </button>
-          </div>
+        <div className="mt-4 pt-3.5 border-t border-[#1E2942] flex items-center justify-between text-[11px] text-slate-400">
+          <span className="flex items-center gap-1.5"><Shield className="w-3.5 h-3.5 text-emerald-400" /> Encrypted session</span>
+          <Link to="/admin/login" onClick={closeAuthModal} className="text-slate-400 hover:text-violet-300 font-medium transition">Admin Portal →</Link>
         </div>
       </div>
     </div>

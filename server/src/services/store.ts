@@ -49,15 +49,24 @@ export interface DatabaseSnapshot {
   interviewProgress: InterviewProgressRecord[];
 }
 
+const LEGACY_DEMO_IDS = new Set(['user-demo', 'user-peer-1', 'user-peer-2', 'user-peer-3']);
+
 class DesignForgeStore {
   public storageBackend: 'postgresql' | 'json-file' = 'json-file';
   private dbFile: string;
   private state: DatabaseSnapshot;
   private initialized = false;
+  private prisma: any = null;
+  private pgWriteQueue: Promise<void> = Promise.resolve();
+  private pgStateId = 'main';
 
   constructor() {
     this.dbFile = path.join(config.dataDir, 'designforge-db.json');
-    this.state = {
+    this.state = this.emptyState();
+  }
+
+  private emptyState(): DatabaseSnapshot {
+    return {
       users: [],
       problems: [],
       patterns: [],
@@ -78,57 +87,113 @@ class DesignForgeStore {
     };
   }
 
+  private hydrateSnapshot(parsed: Partial<DatabaseSnapshot>): DatabaseSnapshot {
+    return {
+      users: (parsed.users || []).map((u) => ({
+        ...u,
+        completedLessons: u.completedLessons || [],
+        completedProblems: u.completedProblems || [],
+        completedPatterns: u.completedPatterns || [],
+        weakConcepts: u.weakConcepts || [],
+        preferences: u.preferences || { theme: 'dark', editorLang: 'typescript' },
+      })),
+      problems: parsed.problems || [],
+      patterns: parsed.patterns || [],
+      topics: parsed.topics || [],
+      components: parsed.components || [],
+      designs: parsed.designs || [],
+      submissions: parsed.submissions || [],
+      interviews: parsed.interviews || [],
+      practiceHistory: parsed.practiceHistory || [],
+      achievements: parsed.achievements || [],
+      userAchievements: parsed.userAchievements || [],
+      xpTransactions: parsed.xpTransactions || [],
+      bookmarks: parsed.bookmarks || [],
+      interviewRoomSessions: parsed.interviewRoomSessions || [],
+      studentSkillProfiles: parsed.studentSkillProfiles || [],
+      recommendedPractices: parsed.recommendedPractices || [],
+      interviewProgress: parsed.interviewProgress || [],
+    };
+  }
+
+  private purgeLegacyDemoAccounts(): boolean {
+    const before = this.state.users.length;
+    this.state.users = this.state.users.filter((u) => !LEGACY_DEMO_IDS.has(u.id));
+    if (this.state.users.length === before) return false;
+
+    this.state.designs = this.state.designs.filter((d) => !LEGACY_DEMO_IDS.has(d.userId));
+    this.state.submissions = this.state.submissions.filter((s) => !LEGACY_DEMO_IDS.has(s.userId));
+    this.state.interviews = this.state.interviews.filter((i) => !LEGACY_DEMO_IDS.has(i.userId));
+    this.state.practiceHistory = this.state.practiceHistory.filter((h) => !LEGACY_DEMO_IDS.has(h.userId));
+    this.state.userAchievements = this.state.userAchievements.filter((a) => !LEGACY_DEMO_IDS.has(a.userId));
+    this.state.xpTransactions = this.state.xpTransactions.filter((x) => !LEGACY_DEMO_IDS.has(x.userId));
+    this.state.bookmarks = this.state.bookmarks.filter((b) => !LEGACY_DEMO_IDS.has(b.userId));
+    this.state.interviewRoomSessions = this.state.interviewRoomSessions.filter((s) => !LEGACY_DEMO_IDS.has(s.userId));
+    this.state.studentSkillProfiles = this.state.studentSkillProfiles.filter((s) => !LEGACY_DEMO_IDS.has(s.userId));
+    this.state.recommendedPractices = this.state.recommendedPractices.filter((r) => !LEGACY_DEMO_IDS.has(r.userId));
+    this.state.interviewProgress = this.state.interviewProgress.filter((p) => !LEGACY_DEMO_IDS.has(p.userId));
+    return true;
+  }
+
   public async init(): Promise<void> {
     if (this.initialized) return;
     fs.mkdirSync(config.dataDir, { recursive: true });
 
-    // Optional PostgreSQL connectivity check (uses Prisma when DATABASE_URL is reachable)
+    let loadedFromPostgres = false;
+
+    // Real PostgreSQL JSONB persistence when DATABASE_URL is reachable
     if (config.storageMode !== 'file' && config.databaseUrl) {
       try {
         const { PrismaClient } = await import('@prisma/client');
         const prisma = new PrismaClient();
-        await prisma.$queryRaw`SELECT 1`;
+        await prisma.$executeRawUnsafe(`
+          CREATE TABLE IF NOT EXISTS designforge_state (
+            id TEXT PRIMARY KEY,
+            payload JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+        this.prisma = prisma;
         this.storageBackend = 'postgresql';
-        await prisma.$disconnect();
-      } catch {
-        if (config.storageMode === 'postgres') {
-          throw new Error('STORAGE_MODE=postgres required, but PostgreSQL is unreachable at DATABASE_URL.');
+
+        const rows = (await prisma.$queryRawUnsafe(
+          `SELECT payload FROM designforge_state WHERE id = $1 LIMIT 1`,
+          this.pgStateId
+        )) as Array<{ payload: DatabaseSnapshot | string }>;
+
+        if (rows.length > 0 && rows[0]?.payload) {
+          const rawPayload = typeof rows[0].payload === 'string' ? JSON.parse(rows[0].payload) : rows[0].payload;
+          this.state = this.hydrateSnapshot(rawPayload);
+          loadedFromPostgres = true;
         }
+      } catch (err) {
+        if (config.storageMode === 'postgres') {
+          throw new Error(`STORAGE_MODE=postgres required, but PostgreSQL failed: ${String(err)}`);
+        }
+        console.warn('[DesignForgeStore] PostgreSQL unavailable, using local JSON store:', err instanceof Error ? err.message : err);
+        this.prisma = null;
         this.storageBackend = 'json-file';
       }
     }
 
-    if (fs.existsSync(this.dbFile)) {
-      try {
-        const raw = fs.readFileSync(this.dbFile, 'utf8');
-        const parsed = JSON.parse(raw) as Partial<DatabaseSnapshot>;
-        this.state = {
-          users: parsed.users || [],
-          problems: parsed.problems || [],
-          patterns: parsed.patterns || [],
-          topics: parsed.topics || [],
-          components: parsed.components || [],
-          designs: parsed.designs || [],
-          submissions: parsed.submissions || [],
-          interviews: parsed.interviews || [],
-          practiceHistory: parsed.practiceHistory || [],
-          achievements: parsed.achievements || [],
-          userAchievements: parsed.userAchievements || [],
-          xpTransactions: parsed.xpTransactions || [],
-          bookmarks: parsed.bookmarks || [],
-          interviewRoomSessions: parsed.interviewRoomSessions || [],
-          studentSkillProfiles: parsed.studentSkillProfiles || [],
-          recommendedPractices: parsed.recommendedPractices || [],
-          interviewProgress: parsed.interviewProgress || [],
-        };
-      } catch {
+    if (!loadedFromPostgres) {
+      if (fs.existsSync(this.dbFile)) {
+        try {
+          const raw = fs.readFileSync(this.dbFile, 'utf8');
+          const parsed = JSON.parse(raw) as Partial<DatabaseSnapshot>;
+          this.state = this.hydrateSnapshot(parsed);
+        } catch {
+          this.seedFresh();
+        }
+      } else {
         this.seedFresh();
       }
-    } else {
-      this.seedFresh();
     }
 
-    // Ensure baseline catalog exists even if file existed from an older run
+    // Remove legacy fake demo/peer users so leaderboard only displays real accounts
+    this.purgeLegacyDemoAccounts();
+
+    // Ensure baseline catalog exists and stays current
     if (this.state.problems.length === 0) this.state.problems = [...LLD_PROBLEMS, ...HLD_PROBLEMS];
     if (this.state.patterns.length === 0) this.state.patterns = [...DESIGN_PATTERNS];
     if (this.state.topics.length === 0) this.state.topics = [...ROADMAP_TOPICS];
@@ -143,269 +208,60 @@ class DesignForgeStore {
       }
     }
     if (this.state.achievements.length === 0) this.state.achievements = [...ACHIEVEMENTS];
-    if (this.state.users.length === 0) this.seedUsers();
 
-    this.persist();
+    // Ensure at least the configured platform administrator exists (never fake learner accounts)
+    if (!this.state.users.some((u) => u.role === 'ADMIN')) {
+      this.seedAdminAccount();
+    }
+
     this.initialized = true;
+    await this.flush();
   }
 
-  private seedUsers(): void {
+  private seedAdminAccount(): void {
     const now = new Date().toISOString();
-    const demoPass = bcrypt.hashSync('DesignForge@123', 10);
-    const adminPass = bcrypt.hashSync('AdminForge@123', 10);
+    const adminEmail = (process.env.ADMIN_EMAIL || 'admin@designforge.dev').trim().toLowerCase();
+    const adminPassword = process.env.ADMIN_PASSWORD || 'AdminForge@123';
+    if (this.state.users.some((u) => u.email.toLowerCase() === adminEmail)) return;
 
-    this.state.users = [
-      {
-        id: 'user-demo',
-        email: 'demo@designforge.dev',
-        username: 'alex_architect',
-        passwordHash: demoPass,
-        role: 'USER',
-        isActive: true,
-        displayName: 'Alex Chen',
-        title: 'Senior Software Engineer',
-        bio: 'Practicing distributed systems and object-oriented architecture.',
-        totalXp: 1450,
-        level: 4,
-        currentStreak: 5,
-        longestStreak: 12,
-        lastActiveAt: now,
-        completedLessons: ['les-encapsulation', 'les-composition', 'les-protocols'],
-        completedProblems: ['lld-parking-lot', 'hld-url-shortener'],
-        weakConcepts: ['Sharding Strategies', 'Cache Stampede Mitigation', 'Concurrency Locking'],
-        preferences: { theme: 'dark', editorLang: 'typescript' },
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'user-admin',
-        email: 'admin@designforge.dev',
-        username: 'forge_admin',
-        passwordHash: adminPass,
-        role: 'ADMIN',
-        isActive: true,
-        displayName: 'Maya Patel',
-        title: 'Staff Architect & Admin',
-        bio: 'Platform curator managing problems, patterns, and rubrics.',
-        totalXp: 4200,
-        level: 9,
-        currentStreak: 14,
-        longestStreak: 28,
-        lastActiveAt: now,
-        completedLessons: ['les-encapsulation', 'les-composition', 'les-srp-ocp', 'les-protocols', 'les-db-choice'],
-        completedProblems: ['lld-parking-lot', 'lld-elevator-system', 'hld-url-shortener', 'hld-whatsapp', 'hld-uber'],
-        weakConcepts: ['Multi-Region Active-Active'],
-        preferences: { theme: 'dark', editorLang: 'typescript' },
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'user-peer-1',
-        email: 'sarah@designforge.dev',
-        username: 'sarah_k',
-        passwordHash: demoPass,
-        role: 'USER',
-        isActive: true,
-        displayName: 'Sarah Kim',
-        title: 'Staff Backend Engineer',
-        totalXp: 3680,
-        level: 8,
-        currentStreak: 11,
-        longestStreak: 19,
-        lastActiveAt: now,
-        completedLessons: ['les-encapsulation', 'les-protocols', 'les-db-choice', 'les-caching-patterns'],
-        completedProblems: ['hld-youtube', 'hld-whatsapp', 'lld-bookmyshow', 'hld-payment-gateway'],
-        weakConcepts: [],
-        preferences: { theme: 'dark', editorLang: 'java' },
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'user-peer-2',
-        email: 'rohan@designforge.dev',
-        username: 'rohan_m',
-        passwordHash: demoPass,
-        role: 'USER',
-        isActive: true,
-        displayName: 'Rohan Mehta',
-        title: 'Distributed Systems Engineer',
-        totalXp: 2890,
-        level: 6,
-        currentStreak: 7,
-        longestStreak: 15,
-        lastActiveAt: now,
-        completedLessons: ['les-srp-ocp', 'les-kafka-rabbit'],
-        completedProblems: ['hld-twitter-x', 'lld-elevator-system', 'hld-rate-limiter'],
-        weakConcepts: ['Circuit Breakers'],
-        preferences: { theme: 'dark', editorLang: 'cpp' },
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'user-peer-3',
-        email: 'elena@designforge.dev',
-        username: 'elena_v',
-        passwordHash: demoPass,
-        role: 'USER',
-        isActive: true,
-        displayName: 'Elena Volkov',
-        title: 'Systems Engineer',
-        totalXp: 1980,
-        level: 5,
-        currentStreak: 4,
-        longestStreak: 9,
-        lastActiveAt: now,
-        completedLessons: ['les-encapsulation', 'les-uml-arrows'],
-        completedProblems: ['lld-splitwise', 'hld-instagram'],
-        weakConcepts: ['Consistent Hashing'],
-        preferences: { theme: 'dark', editorLang: 'python' },
-        createdAt: now,
-        updatedAt: now,
-      },
-    ];
-
-    const urlShortener = HLD_PROBLEMS.find((p) => p.slug === 'url-shortener');
-    const parkingLot = LLD_PROBLEMS.find((p) => p.slug === 'parking-lot');
-
-    if (urlShortener) {
-      this.state.designs.push({
-        id: 'design-sample-hld',
-        userId: 'user-demo',
-        problemId: urlShortener.id,
-        title: 'URL Shortener — Production Blueprint',
-        description: 'Read-heavy redirect architecture with Redis cache-aside and async Kafka click analytics.',
-        diagramType: 'ARCHITECTURE',
-        shareToken: 'url-shortener-demo',
-        isPublic: true,
-        viewport: { x: 0, y: 0, zoom: 0.9 },
-        nodes: urlShortener.referenceSolution.diagram.nodes,
-        edges: urlShortener.referenceSolution.diagram.edges,
-        codeSnippets: {},
-        notes: 'Target 12k read RPS with 90% Redis cache hit rate. Base62 encoding over Snowflake IDs prevents collisions.',
-        versions: [
-          {
-            id: crypto.randomUUID(),
-            version: 1,
-            label: 'Initial draft',
-            nodes: urlShortener.starterDiagram.nodes,
-            edges: urlShortener.starterDiagram.edges,
-            viewport: { x: 0, y: 0, zoom: 1 },
-            createdAt: now,
-          },
-          {
-            id: crypto.randomUUID(),
-            version: 2,
-            label: 'Added Redis & Kafka analytics',
-            nodes: urlShortener.referenceSolution.diagram.nodes,
-            edges: urlShortener.referenceSolution.diagram.edges,
-            viewport: { x: 0, y: 0, zoom: 0.9 },
-            createdAt: now,
-          },
-        ],
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
-    if (parkingLot) {
-      this.state.designs.push({
-        id: 'design-sample-lld',
-        userId: 'user-demo',
-        problemId: parkingLot.id,
-        title: 'Parking Lot — Class Diagram v1',
-        description: 'Multi-floor parking lot applying Strategy pattern for hourly/weekend pricing.',
-        diagramType: 'CLASS',
-        shareToken: 'parking-lot-demo',
-        isPublic: true,
-        viewport: { x: 0, y: 0, zoom: 1 },
-        nodes: parkingLot.starterDiagram.nodes,
-        edges: parkingLot.starterDiagram.edges,
-        codeSnippets: parkingLot.starterCode || {},
-        notes: 'Lock per floor rather than global mutex to reduce entry gate contention.',
-        versions: [
-          {
-            id: crypto.randomUUID(),
-            version: 1,
-            label: 'Core entities & Strategy',
-            nodes: parkingLot.starterDiagram.nodes,
-            edges: parkingLot.starterDiagram.edges,
-            viewport: { x: 0, y: 0, zoom: 1 },
-            createdAt: now,
-          },
-        ],
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
-    this.state.practiceHistory.push(
-      {
-        id: crypto.randomUUID(),
-        userId: 'user-demo',
-        problemId: 'hld-url-shortener',
-        activityType: 'HLD_EVAL',
-        title: 'URL Shortener Architecture Evaluated',
-        score: 86,
-        xpEarned: 150,
-        createdAt: new Date(Date.now() - 86400_000 * 1).toISOString(),
-      },
-      {
-        id: crypto.randomUUID(),
-        userId: 'user-demo',
-        problemId: 'lld-parking-lot',
-        activityType: 'LLD_EVAL',
-        title: 'Parking Lot LLD Evaluated',
-        score: 79,
-        xpEarned: 150,
-        createdAt: new Date(Date.now() - 86400_000 * 2).toISOString(),
-      },
-      {
-        id: crypto.randomUUID(),
-        userId: 'user-demo',
-        activityType: 'LESSON',
-        title: 'Completed: REST vs gRPC vs WebSocket',
-        xpEarned: 50,
-        createdAt: new Date(Date.now() - 86400_000 * 3).toISOString(),
-      }
-    );
-
-    this.state.userAchievements.push(
-      { id: crypto.randomUUID(), userId: 'user-demo', achievementId: 'ach-first-design', unlockedAt: now },
-      { id: crypto.randomUUID(), userId: 'user-demo', achievementId: 'ach-streak-3', unlockedAt: now },
-      { id: crypto.randomUUID(), userId: 'user-demo', achievementId: 'ach-score-85', unlockedAt: now }
-    );
-
-    this.state.bookmarks.push(
-      { id: crypto.randomUUID(), userId: 'user-demo', problemId: 'hld-whatsapp', createdAt: now },
-      { id: crypto.randomUUID(), userId: 'user-demo', problemId: 'lld-bookmyshow', createdAt: now }
-    );
+    this.state.users.push({
+      id: 'user-admin',
+      email: adminEmail,
+      username: 'forge_admin',
+      passwordHash: bcrypt.hashSync(adminPassword, 10),
+      role: 'ADMIN',
+      isActive: true,
+      displayName: 'Platform Admin',
+      title: 'System Administrator',
+      bio: 'DesignForge platform administrator.',
+      totalXp: 0,
+      level: 1,
+      currentStreak: 0,
+      longestStreak: 0,
+      lastActiveAt: now,
+      completedLessons: [],
+      completedProblems: [],
+      completedPatterns: [],
+      weakConcepts: [],
+      preferences: { theme: 'dark', editorLang: 'typescript' },
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
   private seedFresh(): void {
     this.state = {
-      users: [],
+      ...this.emptyState(),
       problems: [...LLD_PROBLEMS, ...HLD_PROBLEMS],
       patterns: [...DESIGN_PATTERNS],
       topics: [...ROADMAP_TOPICS],
       components: [...ARCHITECTURE_COMPONENTS],
-      designs: [],
-      submissions: [],
-      interviews: [],
-      practiceHistory: [],
       achievements: [...ACHIEVEMENTS],
-      userAchievements: [],
-      xpTransactions: [],
-      bookmarks: [],
-      interviewRoomSessions: [],
-      studentSkillProfiles: [],
-      recommendedPractices: [],
-      interviewProgress: [],
     };
-    this.seedUsers();
-    this.persist();
+    this.seedAdminAccount();
   }
 
-  public persist(): void {
+  private persistFile(): void {
     try {
       const tmp = this.dbFile + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8');
@@ -415,11 +271,46 @@ class DesignForgeStore {
     }
   }
 
+  private enqueuePostgresWrite(): void {
+    if (this.storageBackend !== 'postgresql' || !this.prisma) return;
+    const serialized = JSON.stringify(this.state);
+    this.pgWriteQueue = this.pgWriteQueue
+      .then(async () => {
+        await this.prisma.$executeRawUnsafe(
+          `INSERT INTO designforge_state (id, payload, updated_at)
+           VALUES ($1, $2::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          this.pgStateId,
+          serialized
+        );
+      })
+      .catch((err) => {
+        console.error('[DesignForgeStore] PostgreSQL persist failed:', err);
+      });
+  }
+
+  public persist(): void {
+    this.persistFile();
+    this.enqueuePostgresWrite();
+  }
+
+  public async flush(): Promise<void> {
+    this.persistFile();
+    this.enqueuePostgresWrite();
+    await this.pgWriteQueue;
+  }
+
   public get data(): DatabaseSnapshot {
     return this.state;
   }
 
-  public awardXp(userId: string, amount: number, reason: string, source: string, activity?: Omit<PracticeHistoryRecord, 'id' | 'userId' | 'createdAt' | 'xpEarned'>): UserRecord | undefined {
+  public awardXp(
+    userId: string,
+    amount: number,
+    reason: string,
+    source: string,
+    activity?: Omit<PracticeHistoryRecord, 'id' | 'userId' | 'createdAt' | 'xpEarned'>
+  ): UserRecord | undefined {
     const user = this.state.users.find((u) => u.id === userId);
     if (!user) return undefined;
 
@@ -434,9 +325,13 @@ class DesignForgeStore {
         user.longestStreak = Math.max(user.longestStreak, user.currentStreak);
       } else if (diffHours > 48) {
         user.currentStreak = 1;
+      } else if (user.currentStreak === 0) {
+        user.currentStreak = 1;
+        user.longestStreak = Math.max(user.longestStreak, 1);
       }
     } else {
       user.currentStreak = 1;
+      user.longestStreak = Math.max(user.longestStreak, 1);
     }
     user.lastActiveAt = now;
     user.updatedAt = now;
@@ -471,9 +366,14 @@ class DesignForgeStore {
     const designsCount = this.state.designs.filter((d) => d.userId === user.id).length;
     const lldCount = this.state.practiceHistory.filter((h) => h.userId === user.id && h.activityType === 'LLD_EVAL').length;
     const hldCount = this.state.practiceHistory.filter((h) => h.userId === user.id && h.activityType === 'HLD_EVAL').length;
-    const interviewsCount = this.state.interviews.filter((i) => i.userId === user.id && i.status === 'COMPLETED').length;
+    const interviewsCount =
+      this.state.interviews.filter((i) => i.userId === user.id && i.status === 'COMPLETED').length +
+      this.state.interviewRoomSessions.filter((i) => i.userId === user.id && i.status === 'COMPLETED').length;
     const simsCount = this.state.practiceHistory.filter((h) => h.userId === user.id && h.activityType === 'SIMULATION').length;
-    const maxScore = Math.max(0, ...this.state.practiceHistory.filter((h) => h.userId === user.id && h.score !== undefined).map((h) => h.score || 0));
+    const maxScore = Math.max(
+      0,
+      ...this.state.practiceHistory.filter((h) => h.userId === user.id && h.score !== undefined).map((h) => h.score || 0)
+    );
 
     for (const ach of this.state.achievements) {
       if (existing.has(ach.id)) continue;
@@ -513,7 +413,10 @@ class DesignForgeStore {
 
   public publicUser(u: UserRecord) {
     const { passwordHash: _, ...rest } = u;
-    return rest;
+    return {
+      ...rest,
+      completedPatterns: rest.completedPatterns || [],
+    };
   }
 }
 

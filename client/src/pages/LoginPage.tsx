@@ -146,18 +146,18 @@ export function LoginPage({ portal = 'user', initialMode = 'login' }: { portal?:
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">Display Name</label>
-                  <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alex Chen" className="w-full rounded-xl bg-[#0D1322] border border-[#1E2942] px-3.5 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
+                  <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your full name" className="w-full rounded-xl bg-[#0D1322] border border-[#1E2942] px-3.5 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">Username *</label>
-                  <input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="alex_dev" className="w-full rounded-xl bg-[#0D1322] border border-[#1E2942] px-3.5 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
+                  <input required value={username} onChange={(e) => setUsername(e.target.value)} placeholder="your_handle" className="w-full rounded-xl bg-[#0D1322] border border-[#1E2942] px-3.5 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
                 </div>
               </div>
             )}
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Email Address *</label>
-              <input required type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={isAdminPortal ? 'admin@designforge.dev' : 'you@example.com'} className="w-full rounded-xl bg-[#0D1322] border border-[#1E2942] px-3.5 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
+              <input required type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={isAdminPortal ? 'admin@company.com' : 'you@company.com'} className="w-full rounded-xl bg-[#0D1322] border border-[#1E2942] px-3.5 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none" />
             </div>
 
             <div>
@@ -206,32 +206,27 @@ export function LoginPage({ portal = 'user', initialMode = 'login' }: { portal?:
             </button>
           </form>
 
-          {/* Portal switch + demo fill */}
-          <div className="pt-4 border-t border-[#1E2942] space-y-3 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setError('');
-                setMode('login');
-                if (isAdminPortal) {
-                  setEmail('admin@designforge.dev');
-                  setPassword('AdminForge@123');
-                } else {
-                  setEmail('demo@designforge.dev');
-                  setPassword('DesignForge@123');
-                }
-              }}
-              className="w-full py-2 rounded-xl bg-[#0D1322] hover:bg-[#131C31] border border-[#1E2942] text-slate-300 font-medium cursor-pointer"
-            >
-              Fill Local {isAdminPortal ? 'Admin' : 'Learner'} Demo Credentials
-            </button>
-            <div className="text-center text-slate-400">
-              {isAdminPortal ? (
-                <Link to="/login" className="text-blue-400 hover:underline">← Go to User Login</Link>
-              ) : (
-                <Link to="/admin/login" className="text-violet-400 hover:underline">Administrator? Sign in to Admin Portal →</Link>
-              )}
-            </div>
+          {/* Clean startup portal navigation */}
+          <div className="pt-4 border-t border-[#1E2942] space-y-2.5 text-xs text-center text-slate-400">
+            {isAdminPortal ? (
+              <Link to="/login" className="text-blue-400 hover:underline font-medium">← Back to Learner Sign In</Link>
+            ) : (
+              <>
+                <p>
+                  {mode === 'login' ? 'New to DesignForge?' : 'Already have an account?'}{' '}
+                  <button
+                    type="button"
+                    onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setError(''); }}
+                    className="text-blue-400 hover:underline font-semibold cursor-pointer"
+                  >
+                    {mode === 'login' ? 'Create a free account' : 'Sign in instead'}
+                  </button>
+                </p>
+                <div className="pt-1">
+                  <Link to="/admin/login" className="text-slate-500 hover:text-violet-300 transition">Administrator Console →</Link>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>

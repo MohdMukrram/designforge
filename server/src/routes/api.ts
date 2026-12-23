@@ -6,76 +6,200 @@ import { AuthRequest, optionalAuth, requireAuth, requireRole } from '../middlewa
 import { validateArchitecture } from '../services/architectureValidator.js';
 import { runSimulation } from '../services/simulator.js';
 import { verifyCodeSubmission } from '../services/codeRunner.js';
+import { checkPatternSolution } from '../services/patternChecker.js';
 import { evaluateSubmission } from '../services/evaluator.js';
 import { buildOpeningMessage, finalizeInterview, INTERVIEW_STAGES, processInterviewTurn } from '../services/interviewEngine.js';
 import { CodeLanguage, DiagramEdge, DiagramNode, DiagramType, ProblemRecord } from '../types.js';
 
 const router = Router();
 
+// Helper to compute real ranked leaderboard rows with strict tie-breaking
+function buildLeaderboardRows(scope: 'all' | 'learners' = 'all', sortBy: 'xp' | 'solved' | 'streak' | 'designs' = 'xp') {
+  const activeUsers = store.data.users.filter((u) => u.isActive && (scope === 'all' || u.role !== 'ADMIN'));
+  const enriched = activeUsers.map((u) => {
+    const savedDesigns = store.data.designs.filter((d) => d.userId === u.id).length;
+    const classicDone = store.data.interviews.filter((i) => i.userId === u.id && i.status === 'COMPLETED').length;
+    const roomDone = store.data.interviewRoomSessions.filter((i) => i.userId === u.id && i.status === 'COMPLETED').length;
+    const scored = store.data.practiceHistory.filter((h) => h.userId === u.id && typeof h.score === 'number');
+    const avgScore = scored.length ? Math.round(scored.reduce((s, h) => s + (h.score || 0), 0) / scored.length) : 0;
+    return {
+      id: u.id,
+      username: u.username,
+      displayName: u.displayName,
+      title: u.title,
+      role: u.role,
+      totalXp: u.totalXp,
+      level: u.level,
+      currentStreak: u.currentStreak,
+      longestStreak: u.longestStreak,
+      completedProblems: u.completedProblems.length,
+      completedCount: u.completedProblems.length,
+      completedLessons: u.completedLessons.length,
+      completedPatterns: (u.completedPatterns || []).length,
+      savedDesigns,
+      interviewsCompleted: classicDone + roomDone,
+      avgScore,
+      lastActiveAt: u.lastActiveAt,
+      joinedAt: u.createdAt,
+    };
+  });
+
+  enriched.sort((a, b) => {
+    if (sortBy === 'solved') {
+      if (b.completedProblems !== a.completedProblems) return b.completedProblems - a.completedProblems;
+    } else if (sortBy === 'streak') {
+      if (b.currentStreak !== a.currentStreak) return b.currentStreak - a.currentStreak;
+    } else if (sortBy === 'designs') {
+      if (b.savedDesigns !== a.savedDesigns) return b.savedDesigns - a.savedDesigns;
+    }
+    if (b.totalXp !== a.totalXp) return b.totalXp - a.totalXp;
+    if (b.completedProblems !== a.completedProblems) return b.completedProblems - a.completedProblems;
+    if (b.currentStreak !== a.currentStreak) return b.currentStreak - a.currentStreak;
+    if (b.savedDesigns !== a.savedDesigns) return b.savedDesigns - a.savedDesigns;
+    return a.joinedAt.localeCompare(b.joinedAt);
+  });
+
+  return enriched.map((row, idx) => ({ rank: idx + 1, ...row }));
+}
+
 // ==================== DASHBOARD ====================
 router.get('/dashboard', optionalAuth, (req: AuthRequest, res) => {
-  const user = req.user || store.data.users.find((u) => u.id === 'user-demo') || store.data.users[0];
+  const user = req.user || null;
   const uid = user?.id;
-  const userHistory = store.data.practiceHistory.filter((h) => h.userId === uid);
-  const scored = userHistory.filter((h) => typeof h.score === 'number');
-  const avgScore = scored.length ? Math.round(scored.reduce((s, h) => s + (h.score || 0), 0) / scored.length) : 0;
   const lldProblems = store.data.problems.filter((p) => p.category === 'LLD');
   const hldProblems = store.data.problems.filter((p) => p.category === 'HLD');
   const totalLessons = store.data.topics.reduce((s, t) => s + t.modules.reduce((ms, m) => ms + m.lessons.length, 0), 0);
+  const dailyChallenges = store.data.problems.filter((p) => p.isDailyChallenge).map((p) => ({
+    id: p.id, slug: p.slug, title: p.title, category: p.category, difficulty: p.difficulty, xpReward: p.xpReward, estimatedMins: p.estimatedMins, statement: p.statement,
+  }));
+  const leaderboard = buildLeaderboardRows('all', 'xp').slice(0, 5);
+
+  const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const last7Keys: { key: string; day: string }[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const dt = new Date();
+    dt.setHours(0, 0, 0, 0);
+    dt.setDate(dt.getDate() - i);
+    last7Keys.push({ key: dt.toISOString().slice(0, 10), day: dayLabels[dt.getDay()] });
+  }
+
+  if (!user || !uid) {
+    res.json({
+      isAuthenticated: false,
+      stats: {
+        completedProblems: 0,
+        totalProblems: store.data.problems.length,
+        lldTotal: lldProblems.length,
+        hldTotal: hldProblems.length,
+        completedLessons: 0,
+        totalLessons,
+        completedPatterns: 0,
+        totalPatterns: store.data.patterns.length,
+        avgScore: 0,
+        totalXp: 0,
+        level: 1,
+        currentStreak: 0,
+        savedDesignsCount: 0,
+        interviewsCompleted: 0,
+        achievementsUnlocked: 0,
+        achievementsTotal: store.data.achievements.length,
+      },
+      weakConcepts: [],
+      recentHistory: [],
+      recentDesigns: [],
+      dailyChallenges,
+      leaderboard,
+      weeklyActivity: last7Keys.map((d) => ({ day: d.day, xp: 0, designs: 0 })),
+      skillBreakdown: [
+        { skill: 'OOP & SOLID', score: 0 },
+        { skill: 'Design Patterns', score: 0 },
+        { skill: 'HLD Scaling', score: 0 },
+        { skill: 'Databases', score: 0 },
+        { skill: 'Resilience', score: 0 },
+        { skill: 'Interviews', score: 0 },
+      ],
+    });
+    return;
+  }
+
+  const userHistory = store.data.practiceHistory.filter((h) => h.userId === uid);
+  const scored = userHistory.filter((h) => typeof h.score === 'number');
+  const avgScore = scored.length ? Math.round(scored.reduce((s, h) => s + (h.score || 0), 0) / scored.length) : 0;
   const recentDesigns = store.data.designs
     .filter((d) => d.userId === uid)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 6)
-    .map((d) => ({ id: d.id, title: d.title, diagramType: d.diagramType, nodeCount: d.nodes.length, edgeCount: d.edges.length, updatedAt: d.updatedAt, problemId: d.problemId }));
-  const dailyChallenges = store.data.problems.filter((p) => p.isDailyChallenge).map((p) => ({
-    id: p.id, slug: p.slug, title: p.title, category: p.category, difficulty: p.difficulty, xpReward: p.xpReward, estimatedMins: p.estimatedMins, statement: p.statement,
-  }));
-  const leaderboard = [...store.data.users]
-    .sort((a, b) => b.totalXp - a.totalXp)
-    .slice(0, 5)
-    .map((u, idx) => ({ rank: idx + 1, id: u.id, username: u.username, displayName: u.displayName, title: u.title, totalXp: u.totalXp, level: u.level, currentStreak: u.currentStreak, completedCount: u.completedProblems.length }));
-
+    .map((d) => ({ id: d.id, title: d.title, diagramType: d.diagramType, nodeCount: d.nodes.length, edgeCount: d.edges.length, updatedAt: d.updatedAt, problemId: d.problemId, isPublic: d.isPublic }));
   const unlockedIds = new Set(store.data.userAchievements.filter((ua) => ua.userId === uid).map((ua) => ua.achievementId));
 
-  // Weekly activity chart series
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const weeklyActivity = days.map((day, idx) => ({
-    day,
-    xp: [120, 180, 90, 240, 160, 280, 150][idx] + (userHistory.length > 3 && idx === 6 ? 60 : 0),
-    designs: [1, 2, 0, 2, 1, 3, 1][idx],
+  // Real last-7-day XP and design counts strictly for this user
+  const xpByDay = new Map<string, number>();
+  for (const tx of store.data.xpTransactions.filter((t) => t.userId === uid)) {
+    const key = tx.createdAt.slice(0, 10);
+    xpByDay.set(key, (xpByDay.get(key) || 0) + tx.amount);
+  }
+  const designsByDay = new Map<string, number>();
+  for (const d of store.data.designs.filter((x) => x.userId === uid)) {
+    const key = d.createdAt.slice(0, 10);
+    designsByDay.set(key, (designsByDay.get(key) || 0) + 1);
+  }
+  const weeklyActivity = last7Keys.map((d) => ({
+    day: d.day,
+    xp: xpByDay.get(d.key) || 0,
+    designs: designsByDay.get(d.key) || 0,
   }));
 
+  // Real competency radar derived from this user's own progress
+  const lldEvals = userHistory.filter((h) => h.activityType === 'LLD_EVAL' && typeof h.score === 'number');
+  const hldEvals = userHistory.filter((h) => h.activityType === 'HLD_EVAL' && typeof h.score === 'number');
+  const sims = userHistory.filter((h) => h.activityType === 'SIMULATION').length;
+  const interviewsDone =
+    store.data.interviews.filter((i) => i.userId === uid && i.status === 'COMPLETED').length +
+    store.data.interviewRoomSessions.filter((i) => i.userId === uid && i.status === 'COMPLETED').length;
+  const roomScores = store.data.interviewRoomSessions
+    .filter((i) => i.userId === uid && i.status === 'COMPLETED' && i.evaluation?.overallScore !== undefined)
+    .map((i) => i.evaluation!.overallScore);
+  const classicScores = store.data.interviews
+    .filter((i) => i.userId === uid && i.status === 'COMPLETED' && typeof i.score === 'number')
+    .map((i) => i.score!);
+  const allIntScores = [...roomScores, ...classicScores];
+  const avgIntScore = allIntScores.length ? Math.round(allIntScores.reduce((a, b) => a + b, 0) / allIntScores.length) : 0;
+  const avgLld = lldEvals.length ? Math.round(lldEvals.reduce((a, b) => a + (b.score || 0), 0) / lldEvals.length) : 0;
+  const avgHld = hldEvals.length ? Math.round(hldEvals.reduce((a, b) => a + (b.score || 0), 0) / hldEvals.length) : 0;
+
   res.json({
-    isGuestPreview: !req.user,
+    isAuthenticated: true,
     stats: {
-      completedProblems: user?.completedProblems.length || 0,
+      completedProblems: user.completedProblems.length,
       totalProblems: store.data.problems.length,
       lldTotal: lldProblems.length,
       hldTotal: hldProblems.length,
-      completedLessons: user?.completedLessons.length || 0,
+      completedLessons: user.completedLessons.length,
       totalLessons,
+      completedPatterns: (user.completedPatterns || []).length,
+      totalPatterns: store.data.patterns.length,
       avgScore,
-      totalXp: user?.totalXp || 0,
-      level: user?.level || 1,
-      currentStreak: user?.currentStreak || 0,
+      totalXp: user.totalXp,
+      level: user.level,
+      currentStreak: user.currentStreak,
       savedDesignsCount: store.data.designs.filter((d) => d.userId === uid).length,
-      interviewsCompleted: store.data.interviews.filter((i) => i.userId === uid && i.status === 'COMPLETED').length,
+      interviewsCompleted: interviewsDone,
       achievementsUnlocked: unlockedIds.size,
       achievementsTotal: store.data.achievements.length,
     },
-    weakConcepts: user?.weakConcepts || [],
+    weakConcepts: user.weakConcepts || [],
     recentHistory: userHistory.slice(0, 8),
     recentDesigns,
     dailyChallenges,
     leaderboard,
     weeklyActivity,
     skillBreakdown: [
-      { skill: 'OOP & SOLID', score: Math.min(98, 68 + (user?.completedLessons.length || 0) * 4) },
-      { skill: 'Design Patterns', score: 74 },
-      { skill: 'HLD Scaling', score: Math.min(96, 65 + (user?.completedProblems.length || 0) * 5) },
-      { skill: 'Databases', score: 71 },
-      { skill: 'Resilience', score: 63 },
-      { skill: 'Estimation', score: 58 },
+      { skill: 'OOP & SOLID', score: Math.min(100, avgLld || user.completedLessons.length * 12) },
+      { skill: 'Design Patterns', score: Math.min(100, Math.round(((user.completedPatterns || []).length / Math.max(1, store.data.patterns.length)) * 100)) },
+      { skill: 'HLD Scaling', score: Math.min(100, avgHld) },
+      { skill: 'Simulation', score: Math.min(100, sims * 25) },
+      { skill: 'Consistency', score: Math.min(100, user.currentStreak * 15) },
+      { skill: 'Interviews', score: Math.min(100, avgIntScore) },
     ],
   });
 });
@@ -178,6 +302,38 @@ router.get('/patterns/:slug', (req, res) => {
     return;
   }
   res.json({ pattern: pat });
+});
+
+router.post('/patterns/:slug/check', optionalAuth, (req: AuthRequest, res) => {
+  const pat = store.data.patterns.find((p) => p.slug === req.params.slug || p.id === req.params.slug);
+  if (!pat) {
+    res.status(404).json({ error: 'Design pattern not found.' });
+    return;
+  }
+  const schema = z.object({
+    code: z.string(),
+    language: z.enum(['typescript', 'python', 'java', 'cpp']).default('typescript'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please provide code and a valid language.' });
+    return;
+  }
+  const result = checkPatternSolution(pat, parsed.data.code, parsed.data.language as CodeLanguage);
+  if (req.user && result.passed) {
+    const completed = req.user.completedPatterns || [];
+    if (!completed.includes(pat.slug)) {
+      completed.push(pat.slug);
+      req.user.completedPatterns = completed;
+      store.awardXp(req.user.id, 40, `Mastered pattern: ${pat.name}`, 'PATTERN', {
+        activityType: 'PATTERN',
+        title: `Pattern Verified: ${pat.name} (${parsed.data.language})`,
+        score: result.score,
+      });
+      result.xpEarned = 40;
+    }
+  }
+  res.json(result);
 });
 
 // ==================== ROADMAPS & LESSONS ====================
@@ -338,6 +494,24 @@ router.post('/designs', requireAuth, (req: AuthRequest, res) => {
     problemId: created.problemId,
   });
   res.status(201).json({ design: created });
+});
+
+router.patch('/designs/:id/visibility', requireAuth, (req: AuthRequest, res) => {
+  const design = store.data.designs.find((d) => d.id === req.params.id && (d.userId === req.user!.id || req.user!.role === 'ADMIN'));
+  if (!design) {
+    res.status(404).json({ error: 'Design not found.' });
+    return;
+  }
+  const schema = z.object({ isPublic: z.boolean() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide isPublic boolean.' });
+    return;
+  }
+  design.isPublic = parsed.data.isPublic;
+  design.updatedAt = new Date().toISOString();
+  store.persist();
+  res.json({ design });
 });
 
 router.delete('/designs/:id', requireAuth, (req: AuthRequest, res) => {
@@ -597,24 +771,179 @@ router.post('/interviews/:id/finish', requireAuth, (req: AuthRequest, res) => {
   res.json({ session, stages: INTERVIEW_STAGES });
 });
 
-// ==================== LEADERBOARD & ANALYTICS ====================
-router.get('/leaderboard', (_req, res) => {
-  const leaderboard = [...store.data.users]
-    .sort((a, b) => b.totalXp - a.totalXp)
-    .map((u, idx) => ({
-      rank: idx + 1,
-      id: u.id,
-      username: u.username,
-      displayName: u.displayName,
-      title: u.title,
-      role: u.role,
-      totalXp: u.totalXp,
-      level: u.level,
-      currentStreak: u.currentStreak,
-      completedProblems: u.completedProblems.length,
-      completedLessons: u.completedLessons.length,
+// ==================== LEADERBOARD, ANALYTICS & PROFILE ACTIVITY ====================
+router.get('/leaderboard', optionalAuth, (req: AuthRequest, res) => {
+  const scope = req.query.scope === 'learners' ? 'learners' : 'all';
+  const sortRaw = String(req.query.sort || 'xp');
+  const sortBy = (['xp', 'solved', 'streak', 'designs'].includes(sortRaw) ? sortRaw : 'xp') as 'xp' | 'solved' | 'streak' | 'designs';
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+
+  const allRanked = buildLeaderboardRows(scope, sortBy);
+  const filtered = q
+    ? allRanked.filter((r) => r.displayName.toLowerCase().includes(q) || r.username.toLowerCase().includes(q) || (r.title || '').toLowerCase().includes(q))
+    : allRanked;
+
+  let me = null;
+  if (req.user) {
+    const myRow = allRanked.find((r) => r.id === req.user!.id);
+    if (myRow) {
+      const above = myRow.rank > 1 ? allRanked[myRow.rank - 2] : null;
+      const nextLevelXp = myRow.level * 500;
+      me = {
+        ...myRow,
+        totalUsers: allRanked.length,
+        xpToNextLevel: Math.max(0, nextLevelXp - myRow.totalXp),
+        xpToOvertakeAbove: above ? Math.max(0, above.totalXp - myRow.totalXp + 1) : 0,
+      };
+    }
+  }
+
+  res.json({
+    leaderboard: filtered,
+    totalUsers: allRanked.length,
+    me,
+  });
+});
+
+router.get('/profile/activity', requireAuth, (req: AuthRequest, res) => {
+  const user = req.user!;
+  const uid = user.id;
+
+  const userDesigns = store.data.designs
+    .filter((d) => d.userId === uid)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .map((d) => ({
+      id: d.id,
+      title: d.title,
+      diagramType: d.diagramType,
+      problemId: d.problemId,
+      nodeCount: d.nodes.length,
+      edgeCount: d.edges.length,
+      versionsCount: d.versions?.length || 1,
+      isPublic: d.isPublic,
+      shareToken: d.shareToken,
+      updatedAt: d.updatedAt,
     }));
-  res.json({ leaderboard });
+
+  const userHistory = store.data.practiceHistory
+    .filter((h) => h.userId === uid)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const userSubmissions = store.data.submissions
+    .filter((s) => s.userId === uid)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 30)
+    .map((s) => {
+      const prob = store.data.problems.find((p) => p.id === s.problemId);
+      return {
+        id: s.id,
+        problemId: s.problemId,
+        problemTitle: prob?.title || s.problemId,
+        problemSlug: prob?.slug || '',
+        category: prob?.category || 'LLD',
+        language: s.language,
+        score: s.evaluation?.score || 0,
+        readiness: s.evaluation?.interviewReadiness || 0,
+        createdAt: s.createdAt,
+      };
+    });
+
+  const classicInterviews = store.data.interviews
+    .filter((i) => i.userId === uid)
+    .map((i) => ({
+      id: i.id,
+      kind: 'CLASSIC' as const,
+      title: i.problemTitle,
+      category: i.problemCategory,
+      status: i.status,
+      score: i.score ?? i.finalReport?.overallScore,
+      durationSecs: i.durationSecs || 0,
+      createdAt: i.createdAt,
+    }));
+
+  const aiRooms = store.data.interviewRoomSessions
+    .filter((r) => r.userId === uid)
+    .map((r) => ({
+      id: r.id,
+      kind: 'AI_ROOM' as const,
+      title: r.problemTitle,
+      category: r.interviewType,
+      status: r.status,
+      score: r.evaluation?.overallScore,
+      durationSecs: r.durationSecs || 0,
+      mistakeCount: r.mistakes?.length || 0,
+      createdAt: r.createdAt,
+    }));
+
+  const recentInterviews = [...aiRooms, ...classicInterviews].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const xpTransactions = store.data.xpTransactions
+    .filter((x) => x.userId === uid)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 40);
+
+  const unlockedMap = new Map(
+    store.data.userAchievements
+      .filter((ua) => ua.userId === uid)
+      .map((ua) => [ua.achievementId, ua.unlockedAt])
+  );
+  const achievements = store.data.achievements.map((a) => ({
+    ...a,
+    unlocked: unlockedMap.has(a.id),
+    unlockedAt: unlockedMap.get(a.id) || null,
+  }));
+
+  const bookmarks = store.data.bookmarks
+    .filter((b) => b.userId === uid)
+    .map((b) => {
+      const prob = store.data.problems.find((p) => p.id === b.problemId);
+      return {
+        id: b.id,
+        problemId: b.problemId,
+        title: prob?.title || b.problemId,
+        slug: prob?.slug || '',
+        category: prob?.category || 'HLD',
+        difficulty: prob?.difficulty || 'MEDIUM',
+        createdAt: b.createdAt,
+      };
+    });
+
+  const scoredHistory = userHistory.filter((h) => typeof h.score === 'number');
+  const avgScore = scoredHistory.length
+    ? Math.round(scoredHistory.reduce((s, h) => s + (h.score || 0), 0) / scoredHistory.length)
+    : 0;
+
+  const ranked = buildLeaderboardRows('all', 'xp');
+  const myRank = ranked.find((r) => r.id === uid)?.rank || ranked.length;
+
+  res.json({
+    summary: {
+      designsCount: userDesigns.length,
+      submissionsCount: userSubmissions.length,
+      interviewsCompleted: recentInterviews.filter((i) => i.status === 'COMPLETED').length,
+      totalInterviews: recentInterviews.length,
+      problemsCompleted: user.completedProblems.length,
+      totalProblems: store.data.problems.length,
+      lessonsCompleted: user.completedLessons.length,
+      patternsCompleted: (user.completedPatterns || []).length,
+      totalPatterns: store.data.patterns.length,
+      bookmarksCount: bookmarks.length,
+      avgScore,
+      achievementsUnlocked: unlockedMap.size,
+      achievementsTotal: store.data.achievements.length,
+      rank: myRank,
+      totalUsers: ranked.length,
+    },
+    recentHistory: userHistory.slice(0, 50),
+    recentDesigns: userDesigns,
+    recentSubmissions: userSubmissions,
+    recentInterviews,
+    xpTransactions,
+    achievements,
+    bookmarks,
+    completedPatterns: user.completedPatterns || [],
+    weakConcepts: user.weakConcepts || [],
+  });
 });
 
 router.get('/analytics', requireAuth, (req: AuthRequest, res) => {

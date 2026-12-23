@@ -26,7 +26,7 @@ const STARTER_EDGES = [
 export function PlaygroundPage() {
   const [params] = useSearchParams();
   const designParam = params.get('design');
-  const roomParam = params.get('room') || 'designforge-public-sandbox';
+  const roomParam = params.get('room') || '';
   const { user, openAuthModal, refreshUser } = useAuth();
 
   const [components, setComponents] = useState<ArchComponentDef[]>([]);
@@ -158,7 +158,7 @@ export function PlaygroundPage() {
         palette={palette}
         onSave={handleSave}
         savedDesign={savedDesign}
-        collaborationRoom={savedDesign ? `design-${savedDesign.id}` : roomParam}
+        collaborationRoom={roomParam || (savedDesign?.isPublic ? `design-${savedDesign.id}` : undefined)}
         userName={user?.displayName || 'Guest Engineer'}
       />
     </div>

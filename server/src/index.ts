@@ -88,10 +88,11 @@ async function bootstrap() {
 
   // Graceful shutdown releases port immediately on Ctrl+C or tsx watch reload
   let shuttingDown = false;
-  const shutdown = (signal: string) => {
+  const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`\n[DesignForge API] Received ${signal}. Closing server gracefully...`);
+    console.log(`\n[DesignForge API] Received ${signal}. Flushing database & closing server...`);
+    await store.flush().catch(() => {});
     io.close(() => {
       server.close(() => {
         console.log('[DesignForge API] Server closed cleanly.');
